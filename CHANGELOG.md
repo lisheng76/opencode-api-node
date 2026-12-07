@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- opencode v2 backend support alongside v1: the adapter detects the backend
+  API flavor automatically (`GET /api/info`, cached 30s) or pins it with
+  `OPENCODE_API_VERSION=auto|v1|v2`. v2 sessions are created via
+  `POST /api/session`, prompts run through `POST /api/session/{id}/prompt`,
+  and streaming forwards `session.text.delta` / `session.reasoning.delta`
+  from `GET /api/event` until `session.execution.succeeded` / `failed` /
+  `interrupted`. History replay uses `POST /api/session/{id}/synthetic`.
+- v2 model catalog: `GET /v1/models` lists every provider, ids are
+  provider-qualified (`provider/model`) except for the `opencode` provider,
+  and a bare name resolves to `opencode` first. Switching models on an
+  existing session calls `POST /api/session/{id}/model`.
+- v2 image input: `data:` URLs are inlined as files, other URLs are passed
+  through as URI files, and the vision model is picked from the catalog's
+  `capabilities.input` instead of a hardcoded one.
+- Backend HTTP Basic auth: `OPENCODE_SERVER_PASSWORD` (plus optional
+  `OPENCODE_USERNAME`) or a full `OPENCODE_AUTHORIZATION` header.
+- `test/v2.test.js`: mock v2 backend covering health, models, blocking and
+  streaming chat completions, reasoning deltas, session reuse with a model
+  switch, unknown-session errors and the legacy text endpoint.
+
 ## [1.2.1] - 2026-09-22
 
 ### Fixed

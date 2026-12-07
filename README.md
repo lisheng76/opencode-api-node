@@ -1,6 +1,6 @@
 # opencode-api-node
 
-[![CI](https://github.com/adnxone/opencode-api-node/actions/workflows/ci.yml/badge.svg)](https://github.com/adnxone/opencode-api-node/actions/workflows/ci.yml)
+[![CI](https://github.com/lisheng76/opencode-api-node/actions/workflows/ci.yml/badge.svg)](https://github.com/lisheng76/opencode-api-node/actions/workflows/ci.yml)
 [![npm version](https://img.shields.io/npm/v/opencode-api-node.svg)](https://www.npmjs.com/package/opencode-api-node)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg)](./package.json)
@@ -9,10 +9,18 @@ OpenAI-compatible API proxy for [opencode](https://opencode.ai) — exposes `ope
 
 Built with Node.js and Express. Drop-in replacement for any OpenAI client.
 
+> Forked from [adnXone/opencode-api-node](https://github.com/adnXone/opencode-api-node)
+> (MIT, © Adrian Marian Paunescu). This fork adds support for the opencode
+> **v2** backend API alongside v1 — see
+> [opencode v1 / v2 backends](#opencode-v1--v2-backends).
+
 ## Features
 
 - **OpenAI-compatible** — drop-in replacement for any OpenAI client
 - **Free models** — lists opencode free models (`deepseek-v4-flash-free`, `qwen3.6-plus-free`, etc.)
+- **opencode v1 and v2** — the adapter detects the backend API flavor
+  (`GET /api/info`) and speaks both: v1 `prompt_async`/`message.part.delta`,
+  v2 `session/{id}/prompt` + `session.text.delta` on `/api/event`
 - **True streaming** — forwards backend tokens live via `prompt_async` + the
   backend event bus (chat & text completion), with `stream_options.include_usage`
 - **Conversation memory** — pass `session_id` to keep multi-turn context in one
@@ -47,7 +55,7 @@ npx opencode-api-node --port 55890
 Or from source:
 
 ```bash
-git clone https://github.com/adnxone/opencode-api-node.git
+git clone https://github.com/lisheng76/opencode-api-node.git
 cd opencode-api-node
 npm install
 ```
@@ -204,6 +212,10 @@ curl -X POST http://localhost:80/v1/chat/completions \
 |---|---|---|
 | `API_KEY` | (empty) | Bearer token for auth. Omit to disable auth. |
 | `OPENCODE_URL` | `http://127.0.0.1:4096` | Backend opencode serve URL |
+| `OPENCODE_API_VERSION` | `auto` | Backend API flavor: `auto`, `v1` or `v2`. `auto` probes `GET /api/info` (cached 30s) |
+| `OPENCODE_SERVER_PASSWORD` | (empty) | Password for the backend's HTTP Basic auth (`opencode serve` with `OPENCODE_SERVER_PASSWORD`) |
+| `OPENCODE_USERNAME` | `opencode` | Basic auth username sent to the backend |
+| `OPENCODE_AUTHORIZATION` | (empty) | Full `Authorization` header for the backend; overrides the two settings above |
 | `PORT` | `80` | Adapter listening port |
 | `OPENCODE_TIMEOUT` | `15000` | Control-plane backend timeout in ms (health, models, sessions) |
 | `OPENCODE_MESSAGE_TIMEOUT` | `300000` | Generation timeout in ms (blocking and streaming) |
@@ -229,6 +241,56 @@ Copy `.env.example` to `.env` and adjust it to your setup. `node server.js`
 reads `.env` automatically (built-in loader, no dotenv dependency);
 `docker compose` loads `.env` automatically too. Precedence: CLI flags >
 shell env > `.env` file > defaults.
+
+### opencode v1 / v2 backends
+
+The adapter speaks both opencode API flavors and picks one automatically:
+
+- `OPENCODE_API_VERSION=auto` (default) probes `GET /api/info`; a JSON answer
+  (200 or 401) means v2, anything else means v1. The probe result is cached
+  for 30 seconds. Set `OPENCODE_API_VERSION=v1` / `v2` to pin a flavor.
+- v1 uses `POST /session/{id}/message`, `prompt_async` and the
+  `message.part.delta` events of `GET /event`.
+- v2 uses `POST /api/session/{id}/prompt` (history replay goes through
+  `POST /api/session/{id}/synthetic`), and streams `session.text.delta` /
+  `session.reasoning.delta` from `GET /api/event`. Runs end on
+  `session.execution.succeeded` / `failed` / `interrupted`.
+- When the backend requires HTTP Basic auth, set `OPENCODE_SERVER_PASSWORD`
+  (and optionally `OPENCODE_USERNAME`); `OPENCODE_AUTHORIZATION` overrides
+  both with a complete header value.
+
+#### Model ids on v2
+
+`GET /v1/models` returns the whole v2 catalog (every provider), not just the
+`opencode` provider:
+
+- Models of the `opencode` provider keep their bare id (`tinsel-alpha-free`).
+- Every other provider is provider-qualified (`myopencode82/deepseek-v4.1-flash-free`).
+- A bare name in a request resolves to the `opencode` provider first, then to
+  any other provider offering it; a qualified `provider/model` name always
+  wins. When several providers share a bare name, the `opencode` entry is used
+  and the response echoes that id.
+- Reusing a `session_id` with a different model switches the session over via
+  `POST /api/session/{id}/model` instead of starting a new session.
+
+#### Sessions, images and errors on v2
+
+- v2 keeps the conversation in the backend session, so multi-turn requests
+  only carry the new message. Without `session_id` the adapter creates a
+  session and replays the previous turns through
+  `POST /api/session/{id}/synthetic` (`resume: false`), which mirrors the v1
+  "replay history" behavior.
+- Images are sent as v2 file parts: `data:` URLs are inlined
+  (`source: { type: "inline" }`), other URLs are passed through as
+  `source: { type: "uri" }`.
+- v2 no longer forces a single vision model. The requested model is kept when
+  the catalog says it accepts `image` input, otherwise a capable model from
+  the catalog is used; `VISION_MODEL` still wins when it is set explicitly.
+- Backend failures keep the OpenAI error shape: an unknown `session_id`
+  becomes `404 session_not_found`, a failed execution becomes
+  `500 backend_error` with the backend message, and a client disconnect
+  interrupts the run through `POST /api/session/{id}/interrupt` (v1 uses
+  `/abort`).
 
 ### Thinking / reasoning
 
@@ -274,8 +336,8 @@ instead of an empty success.
 npm test
 ```
 
-Runs `test/api.test.js` (Node built-in test runner) against a mock opencode
-backend — no real `opencode serve` needed.
+Runs `test/api.test.js` and `test/v2.test.js` (Node built-in test runner)
+against mock opencode v1 and v2 backends — no real `opencode serve` needed.
 
 ## Architecture
 
@@ -290,8 +352,9 @@ backend — no real `opencode serve` needed.
 ## Project Structure
 
 ```
-├── server.js           # Express app: OpenAI → opencode proxy
-├── test/api.test.js    # Tests with mock opencode backend (npm test)
+├── server.js           # Express app: OpenAI → opencode proxy (v1 + v2)
+├── test/api.test.js    # Tests with mock opencode v1 backend (npm test)
+├── test/v2.test.js     # Tests with mock opencode v2 backend (npm test)
 ├── .github/            # CI workflow + Dependabot config
 ├── package.json        # Node deps (express only)
 ├── package-lock.json   # Locked dependency tree
@@ -313,7 +376,7 @@ MIT — see [LICENSE](./LICENSE).
 
 ## Author
 
-**Adrian Marian Paunescu** — [adrian@adnxone.eu](mailto:adrian@adnxone.eu)
+Original project — **Adrian Marian Paunescu** — [adrian@adnxone.eu](mailto:adrian@adnxone.eu)
 
 - GitHub: [github.com/adnxone](https://github.com/adnxone)
 - LinkedIn: [linkedin.com/in/adnxone](https://linkedin.com/in/adnxone)
@@ -323,6 +386,9 @@ MIT — see [LICENSE](./LICENSE).
 - Threads: [threads.net/@adnxone](https://threads.net/@adnxone)
 - TikTok: [tiktok.com/@adnxone](https://tiktok.com/@adnxone)
 - Sites: [adnxone.eu](https://adnxone.eu) | [adhdadultiromania.eu](https://adhdadultiromania.eu) | [meetaxel.eu](https://meetaxel.eu)
+
+This fork — opencode v2 backend support — is maintained by
+[lisheng76](https://github.com/lisheng76).
 
 ## Behavior notes
 

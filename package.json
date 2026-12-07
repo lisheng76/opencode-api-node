@@ -10,11 +10,11 @@
   "author": "Adrian Marian Paunescu <adrian@adnxone.eu> (https://adnxone.eu)",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/adnxone/opencode-api-node.git"
+    "url": "git+https://github.com/lisheng76/opencode-api-node.git"
   },
-  "homepage": "https://github.com/adnxone/opencode-api-node#readme",
+  "homepage": "https://github.com/lisheng76/opencode-api-node#readme",
   "bugs": {
-    "url": "https://github.com/adnxone/opencode-api-node/issues"
+    "url": "https://github.com/lisheng76/opencode-api-node/issues"
   },
   "keywords": [
     "opencode",
